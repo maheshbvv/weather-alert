@@ -1,0 +1,13 @@
+[package]
+name = "climate-alert"
+version = "0.1.0"
+edition = "2024"
+description = "Sends a Mac and Telegram alert when it drops below 20°C at your current location"
+publish = false
+
+[dependencies]
+anyhow = "1"
+dotenvy = "0.15"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
