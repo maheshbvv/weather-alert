@@ -1019,6 +1019,18 @@ struct SavedPlaceCard: View {
                 Spacer(minLength: 8)
 
                 VStack(alignment: .trailing, spacing: 8) {
+                    Button {
+                        onRemove()
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 14))
+                            .symbolRenderingMode(.hierarchical)
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .opacity(0.7)
+                    .help("Remove \(item.name)")
+
                     if let temperature = weather?.temperature {
                         Text(String(format: "%.1f°C", temperature))
                             .font(.title3.weight(.bold).monospacedDigit())
@@ -1044,16 +1056,6 @@ struct SavedPlaceCard: View {
                         .toggleStyle(.switch)
                         .controlSize(.mini)
                         .help(alertsOn ? "Alerts are on for \(item.name)" : "Alerts are off for \(item.name)")
-
-                        Button(role: .destructive) {
-                            onRemove()
-                        } label: {
-                            Image(systemName: "trash")
-                                .foregroundStyle(.secondary)
-                        }
-                        .buttonStyle(.borderless)
-                        .opacity(0.7)
-                        .help("Remove \(item.name)")
                     }
                 }
             }
