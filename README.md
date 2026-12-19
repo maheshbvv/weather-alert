@@ -165,10 +165,14 @@ Both web services are free and need no account. Respect their fair-use limits if
 
 ## Commands
 
-```text
-climate-alert                   Check now, then keep checking
-climate-alert --once            Check once and exit
-climate-alert --test-notify     Send test notifications
-climate-alert telegram-chat-id  List chats that messaged your bot
-climate-alert --help            Show help
+Run these from the project folder. `cargo run --release --` runs the built program. You can also use `./target/release/climate-alert` in place of it after `cargo build --release`.
+
+```sh
+cargo run --release                              # Check now, then keep checking (Ctrl+C to stop)
+cargo run --release -- --once                    # Check once and exit
+cargo run --release -- --test-notify             # Send test notifications
+cargo run --release -- telegram-chat-id          # List chats that messaged your bot
+cargo run --release -- --help                    # Show help
 ```
+
+`--once` can send real Mac and Telegram alerts if the weather crosses an alert limit. For daily use, install the login item with `./scripts/launchd.sh install`, then you do not need to run these commands.
