@@ -98,6 +98,12 @@ pub struct StoreFile {
     /// Alert sound: "default", "none", "system:<Name>", or a file path.
     #[serde(default)]
     pub alert_sound: Option<String>,
+    /// Telegram bot token set in the window Settings. Missing means use .env.
+    #[serde(default)]
+    pub telegram_bot_token: Option<String>,
+    /// Telegram chat ID set in the window Settings. Missing means use .env.
+    #[serde(default)]
+    pub telegram_chat_id: Option<String>,
     #[serde(default)]
     pub locations: Vec<SavedLocation>,
 }
@@ -296,6 +302,17 @@ mod tests {
         )
         .unwrap_err();
         assert!(place.to_string().contains("Ooty"));
+    }
+
+    #[test]
+    fn parsing_reads_telegram_settings() {
+        let file = parse_file(
+            r#"{"telegram_bot_token":"123:abc","telegram_chat_id":"456","locations":[]}"#,
+        )
+        .unwrap();
+
+        assert_eq!(file.telegram_bot_token.as_deref(), Some("123:abc"));
+        assert_eq!(file.telegram_chat_id.as_deref(), Some("456"));
     }
 
     #[test]

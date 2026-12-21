@@ -45,6 +45,8 @@ struct StoreFile: Codable {
     var threshold_high_c: Double?
     var high_enabled: Bool?
     var alert_sound: String?
+    var telegram_bot_token: String?
+    var telegram_chat_id: String?
     var locations: [SavedLocation]
 }
 
@@ -334,6 +336,10 @@ final class LocationStore: ObservableObject {
     @Published var defaultHighEnabled: Bool = false
     /// Alert sound: "default", "none", "system:<Name>", or an audio file path.
     @Published var alertSound: String = "default"
+    /// Telegram bot token set in Settings. Empty means not set here.
+    @Published var telegramBotToken: String = ""
+    /// Telegram chat ID set in Settings. Empty means not set here.
+    @Published var telegramChatID: String = ""
     @Published var query: String = ""
     @Published var results: [GeocodeResult] = []
     @Published var weather: [String: PlaceWeather] = [:]
@@ -374,6 +380,8 @@ final class LocationStore: ObservableObject {
             defaultHighThreshold = file.threshold_high_c.map { min(max($0, -30), 50) }
             defaultHighEnabled = file.high_enabled ?? (file.threshold_high_c != nil)
             alertSound = file.alert_sound.flatMap { $0.isEmpty ? nil : $0 } ?? "default"
+            telegramBotToken = file.telegram_bot_token ?? ""
+            telegramChatID = file.telegram_chat_id ?? ""
         } catch {
             locations = []
         }
@@ -391,6 +399,8 @@ final class LocationStore: ObservableObject {
                     threshold_high_c: defaultHighThreshold,
                     high_enabled: defaultHighEnabled,
                     alert_sound: alertSound,
+                    telegram_bot_token: telegramBotToken.isEmpty ? nil : telegramBotToken,
+                    telegram_chat_id: telegramChatID.isEmpty ? nil : telegramChatID,
                     locations: locations
                 )
             )
@@ -579,6 +589,15 @@ final class LocationStore: ObservableObject {
         if panel.runModal() == .OK, let url = panel.url {
             setAlertSound(url.path)
         }
+    }
+
+    func setTelegram(token: String, chatID: String) {
+        telegramBotToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        telegramChatID = chatID.trimmingCharacters(in: .whitespacesAndNewlines)
+        save()
+        message = telegramBotToken.isEmpty && telegramChatID.isEmpty
+            ? "Telegram alerts are off."
+            : "Telegram settings saved."
     }
 
     func previewSound() {
@@ -1232,10 +1251,284 @@ struct SavedPlaceCard: View {
     }
 }
 
+// MARK: - Settings
+
+struct TelegramChatOption: Identifiable, Hashable {
+    let id: String
+    let name: String
+}
+
+@MainActor
+final class TelegramSettingsModel: ObservableObject {
+    @Published var token: String = ""
+    @Published var chatID: String = ""
+    @Published var chats: [TelegramChatOption] = []
+    @Published var status: String?
+    @Published var busy = false
+    @Published var isPresented = false
+
+    var trimmedToken: String {
+        token.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var trimmedChatID: String {
+        chatID.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    func reset(from store: LocationStore) {
+        token = store.telegramBotToken
+        chatID = store.telegramChatID
+        chats = []
+        status = nil
+        busy = false
+    }
+
+    func save(store: LocationStore) {
+        store.setTelegram(token: trimmedToken, chatID: trimmedChatID)
+        status = store.telegramBotToken.isEmpty && store.telegramChatID.isEmpty
+            ? "Saved. Telegram alerts are off."
+            : "Saved. The alert program uses these values on the next check."
+    }
+
+    func findChatIDs() {
+        busy = true
+        status = nil
+        chats = []
+        let token = trimmedToken
+        Task {
+            let result = await Self.fetchChats(token: token)
+            self.busy = false
+            switch result {
+            case .success(let found):
+                self.chats = found
+                self.status = found.isEmpty
+                    ? "No chats found. Open your bot in Telegram, send /start, then try again."
+                    : nil
+            case .failure(let error):
+                self.status = error.localizedDescription
+            }
+        }
+    }
+
+    func sendTest() {
+        busy = true
+        status = nil
+        let token = trimmedToken
+        let chatID = trimmedChatID
+        Task {
+            let result = await Self.sendTestMessage(token: token, chatID: chatID)
+            self.busy = false
+            switch result {
+            case .success:
+                self.status = "Test message sent. Check Telegram."
+            case .failure(let error):
+                self.status = error.localizedDescription
+            }
+        }
+    }
+
+    nonisolated static func telegramError(_ payload: [String: Any], fallback: String) -> String {
+        if let description = payload["description"] as? String, !description.isEmpty {
+            return "Telegram error: \(description)"
+        }
+        return fallback
+    }
+
+    nonisolated static func fetchChats(token: String) async -> Result<[TelegramChatOption], Error> {
+        guard let url = URL(string: "https://api.telegram.org/bot\(token)/getUpdates") else {
+            return .failure(SettingsError("The bot token has an invalid character."))
+        }
+        do {
+            let (data, response) = try await URLSession.shared.data(from: url)
+            guard let payload = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                return .failure(SettingsError("Telegram returned an unexpected response."))
+            }
+            guard payload["ok"] as? Bool == true else {
+                let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+                return .failure(SettingsError(telegramError(payload, fallback: "Telegram returned HTTP \(code).")))
+            }
+            let updates = payload["result"] as? [[String: Any]] ?? []
+            var seen = Set<String>()
+            var options: [TelegramChatOption] = []
+            for update in updates {
+                guard let message = (update["message"] as? [String: Any]) ?? (update["channel_post"] as? [String: Any]),
+                      let chat = message["chat"] as? [String: Any],
+                      let id = chat["id"] as? NSNumber else { continue }
+                let idText = id.stringValue
+                guard !seen.contains(idText) else { continue }
+                seen.insert(idText)
+                let sender = message["from"] as? [String: Any]
+                let fullName = [
+                    chat["first_name"] as? String ?? sender?["first_name"] as? String,
+                    chat["last_name"] as? String ?? sender?["last_name"] as? String,
+                ]
+                .compactMap { $0 }
+                .joined(separator: " ")
+                let name = [
+                    chat["title"] as? String,
+                    fullName,
+                    chat["username"] as? String ?? sender?["username"] as? String,
+                ]
+                .compactMap { $0 }
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .first { !$0.isEmpty } ?? "unnamed chat"
+                options.append(TelegramChatOption(id: idText, name: name))
+            }
+            return .success(options)
+        } catch {
+            return .failure(SettingsError("Could not reach Telegram: \(error.localizedDescription)"))
+        }
+    }
+
+    nonisolated static func sendTestMessage(token: String, chatID: String) async -> Result<Void, Error> {
+        guard let url = URL(string: "https://api.telegram.org/bot\(token)/sendMessage") else {
+            return .failure(SettingsError("The bot token has an invalid character."))
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try? JSONSerialization.data(withJSONObject: [
+            "chat_id": chatID,
+            "text": "✅ Climate Alert test\n\nTelegram alerts are ready.",
+            "disable_web_page_preview": true,
+        ])
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            let payload = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+            guard payload["ok"] as? Bool == true else {
+                let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+                return .failure(SettingsError(telegramError(payload, fallback: "Telegram returned HTTP \(code).")))
+            }
+            return .success(())
+        } catch {
+            return .failure(SettingsError("Could not reach Telegram: \(error.localizedDescription)"))
+        }
+    }
+}
+
+struct SettingsError: LocalizedError {
+    let message: String
+    init(_ message: String) { self.message = message }
+    var errorDescription: String? { message }
+}
+
+struct TelegramSettingsView: View {
+    @ObservedObject var store: LocationStore
+    @ObservedObject var model: TelegramSettingsModel
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Image(systemName: "gearshape.fill")
+                    .foregroundStyle(.secondary)
+                Text("Settings")
+                    .font(.title2.weight(.bold))
+                Spacer()
+            }
+
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Telegram Alerts")
+                    .font(.headline)
+                Text("Get alerts in Telegram too. Leave both fields blank to use Mac alerts only.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                TextField("Bot token", text: $model.token)
+                    .textFieldStyle(.roundedBorder)
+                    .help("Token from @BotFather")
+
+                HStack(spacing: 8) {
+                    TextField("Chat ID", text: $model.chatID)
+                        .textFieldStyle(.roundedBorder)
+                        .help("Chat ID that receives the alerts")
+                    Button {
+                        model.findChatIDs()
+                    } label: {
+                        if model.busy {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Text("Find Chat ID")
+                        }
+                    }
+                    .disabled(model.trimmedToken.isEmpty || model.busy)
+                    .help("List chats that sent a message to your bot")
+                }
+
+                if !model.chats.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Found chats. Press one to use its ID:")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        ForEach(model.chats) { chat in
+                            Button {
+                                model.chatID = chat.id
+                                model.status = "Chat ID set to \(chat.name) (\(chat.id)). Press Save."
+                            } label: {
+                                HStack {
+                                    Image(systemName: model.chatID == chat.id ? "checkmark.circle.fill" : "person.crop.circle")
+                                    Text("\(chat.name) — \(chat.id)")
+                                    Spacer()
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .padding(.vertical, 3)
+                        }
+                    }
+                    .padding(8)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.05)))
+                }
+
+                if let status = model.status {
+                    Text(status)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                HStack {
+                    Button("Send Test Message") {
+                        model.sendTest()
+                    }
+                    .disabled(model.trimmedToken.isEmpty || model.trimmedChatID.isEmpty || model.busy)
+                    Spacer()
+                    Button("Save") {
+                        model.save(store: store)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(model.busy)
+                }
+
+                Text("In Telegram, open @BotFather and send /newbot. Copy the token into Bot token. Then open your new bot and send /start. Press Find Chat ID to get your chat ID.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(14)
+            .background(RoundedRectangle(cornerRadius: 12).fill(Color.primary.opacity(0.04)))
+
+            HStack {
+                Spacer()
+                Button("Done") {
+                    dismiss()
+                }
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(22)
+        .frame(width: 460)
+        .onAppear {
+            model.reset(from: store)
+        }
+    }
+}
+
 // MARK: - Window content
 
 struct ContentView: View {
     @StateObject private var store = LocationStore()
+    @StateObject private var settingsModel = TelegramSettingsModel()
 
     private var queryText: String {
         store.query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1274,12 +1567,23 @@ struct ContentView: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button {
+                    settingsModel.isPresented = true
+                } label: {
+                    Label("Settings", systemImage: "gearshape")
+                }
+                .help("Settings")
+            }
+            ToolbarItem(placement: .primaryAction) {
+                Button {
                     store.refreshAll()
                 } label: {
                     Label("Refresh", systemImage: "arrow.clockwise")
                 }
                 .help("Refresh weather")
             }
+        }
+        .sheet(isPresented: $settingsModel.isPresented) {
+            TelegramSettingsView(store: store, model: settingsModel)
         }
     }
 

@@ -37,6 +37,9 @@ Settings in .env:
   ALERT_THRESHOLD_C    Alert below this temperature in °C (default: 20)
                        Used where you are now and for places with no own threshold
   POLL_SECONDS         Seconds between checks (default: 600)
+
+You can also set the Telegram bot token and chat ID in Settings in the
+Climate Alert window. Values set there are used before .env.
 ";
 
 enum CliAction {
@@ -127,18 +130,34 @@ impl Config {
 }
 
 fn load_telegram_settings() -> Result<Option<TelegramSettings>> {
-    let token = optional_env("TELEGRAM_BOT_TOKEN");
-    let chat_id = optional_env("TELEGRAM_CHAT_ID");
+    let store = locations::load().unwrap_or_default();
+    let token = stored_value(store.telegram_bot_token).or_else(|| optional_env("TELEGRAM_BOT_TOKEN"));
+    let chat_id = stored_value(store.telegram_chat_id).or_else(|| optional_env("TELEGRAM_CHAT_ID"));
 
     match (token, chat_id) {
         (None, None) => Ok(None),
         (Some(token), Some(chat_id)) => Ok(Some(TelegramSettings { token, chat_id })),
-        (Some(_), None) => bail!(
-            "TELEGRAM_BOT_TOKEN is set, but TELEGRAM_CHAT_ID is missing. \
-             Run `climate-alert telegram-chat-id` after sending /start to your bot."
-        ),
-        (None, Some(_)) => bail!("TELEGRAM_CHAT_ID is set, but TELEGRAM_BOT_TOKEN is missing."),
+        (Some(_), None) => {
+            eprintln!(
+                "Telegram bot token is set, but the chat ID is missing. \
+                 Add it in Settings in the Climate Alert window. Telegram alerts are off."
+            );
+            Ok(None)
+        }
+        (None, Some(_)) => {
+            eprintln!(
+                "Telegram chat ID is set, but the bot token is missing. \
+                 Add it in Settings in the Climate Alert window. Telegram alerts are off."
+            );
+            Ok(None)
+        }
     }
+}
+
+fn stored_value(value: Option<String>) -> Option<String> {
+    value
+        .map(|text| text.trim().to_string())
+        .filter(|text| !text.is_empty())
 }
 
 fn env_or<T>(name: &str, default: T) -> Result<T>
@@ -572,9 +591,13 @@ fn run_test_notify() -> Result<()> {
 }
 
 fn run_telegram_chat_id() -> Result<()> {
-    let token = optional_env("TELEGRAM_BOT_TOKEN").context(
-        "TELEGRAM_BOT_TOKEN is not set. Add it to .env, send /start to your bot, then try again.",
-    )?;
+    let store = locations::load().unwrap_or_default();
+    let token = stored_value(store.telegram_bot_token)
+        .or_else(|| optional_env("TELEGRAM_BOT_TOKEN"))
+        .context(
+            "Telegram bot token is not set. Add it in Settings in the Climate Alert window \
+             (or in .env), send /start to your bot, then try again.",
+        )?;
     let client = TelegramClient::new(&token)?;
     let chats = client.recent_chats()?;
 
@@ -589,6 +612,6 @@ fn run_telegram_chat_id() -> Result<()> {
     for chat in chats {
         println!("  Chat ID: {} ({})", chat.id, chat.name);
     }
-    println!("Put the chat ID in TELEGRAM_CHAT_ID in .env.");
+    println!("Put the chat ID in Settings in the Climate Alert window (or in TELEGRAM_CHAT_ID in .env).");
     Ok(())
 }

@@ -29,7 +29,22 @@ A small Rust program for your Mac. It checks the weather at your current locatio
 
 You need macOS, Rust, and an internet connection.
 
-The project already has a `.env` file with default settings. Open it and fill in the Telegram values if you want Telegram alerts:
+The project already has a `.env` file with default settings. You can also set the Telegram values in the Settings window.
+
+### Telegram bot (Settings window)
+
+1. Build and open the Mac app (see below).
+2. Press the **gear** button in the toolbar.
+3. In Telegram, open **@BotFather** and send `/newbot`. Copy the token into **Bot token**.
+4. Open your new bot in Telegram and send `/start`. A bot cannot message you until you message it first.
+5. Press **Find Chat ID** and press your chat in the list. Or type your chat ID in **Chat ID**. For a group chat, add the bot to the group and send a message there first.
+6. Press **Send Test Message** to check it, then press **Save** and **Done**.
+
+Leave both fields blank if you want Mac alerts only. The alert program reads these values from the shared settings file on the next check. Values in Settings are used before the values in `.env`.
+
+### Telegram bot (.env file)
+
+You can still set the values in `.env`:
 
 ```dotenv
 TELEGRAM_BOT_TOKEN=
@@ -38,20 +53,9 @@ ALERT_THRESHOLD_C=20
 POLL_SECONDS=600
 ```
 
-### Telegram bot
-
-1. In Telegram, open **@BotFather** and send `/newbot`. Follow the steps and copy the token.
-2. Put the token in `.env` as `TELEGRAM_BOT_TOKEN`.
-3. Open your new bot in Telegram and send `/start`. A bot cannot message you until you message it first.
-4. Find your chat ID:
-
-   ```sh
-   cargo run --release -- telegram-chat-id
-   ```
-
-   Put the printed chat ID in `.env` as `TELEGRAM_CHAT_ID`. For a group chat, add the bot to the group and send a message there before running the command.
-
-Leave both Telegram values blank if you want Mac alerts only. If you set one, set the other too.
+1. Send `/newbot` to **@BotFather** and copy the token to `TELEGRAM_BOT_TOKEN`.
+2. Send `/start` to your new bot.
+3. Run `cargo run --release -- telegram-chat-id` and put the printed chat ID in `TELEGRAM_CHAT_ID`.
 
 ### Other locations window
 
@@ -73,7 +77,9 @@ The window has a blurred, see-through background and cards tinted by the weather
 - **Alert sound:** a card at the bottom sets the sound for Mac alerts. Pick **Default**, **None (silent)**, an Apple system sound from the list, or press **Choose File…** to use an mp3, m4a, aiff or wav file from your Mac. Press the play button to hear the selected sound.
 - **Search:** type a city name in the search field at the top right. Results appear in the **Search Results** panel. Press **Add** next to a result to save it. Search uses OpenStreetMap Nominatim first, so small villages work; it falls back to Open-Meteo.
 
-Saved places are stored in `~/Library/Application Support/ClimateAlert/locations.json`. The top-level `threshold_c` is the low alert limit for your current location, `low_enabled` is its low alert switch (missing means on), `threshold_high_c` is its high alert limit, `high_enabled` is its high alert switch (missing means on when a high limit is set), and `alert_sound` is the Mac alert sound (`default`, `none`, `system:<Name>`, or a file path). Each place can have an `alerts` true/false flag (missing means on), its own `threshold_c` (missing means the current location limit), `low_enabled` (missing means on), `threshold_high_c` (missing means no high limit), and `high_enabled` (missing means on when a high limit is set). The alert program reads this file on every check, so changes apply without a restart. Your current Mac location is always checked and cannot be removed from the list.
+The **Settings** window (gear button in the toolbar) holds the Telegram bot token and chat ID. It also has **Find Chat ID** to list chats that sent a message to your bot, and **Send Test Message** to check them. The alert program reads these values on the next check.
+
+Saved places are stored in `~/Library/Application Support/ClimateAlert/locations.json`. The top-level `telegram_bot_token` and `telegram_chat_id` hold the Telegram values from Settings (missing means use `.env`). The top-level `threshold_c` is the low alert limit for your current location, `low_enabled` is its low alert switch (missing means on), `threshold_high_c` is its high alert limit, `high_enabled` is its high alert switch (missing means on when a high limit is set), and `alert_sound` is the Mac alert sound (`default`, `none`, `system:<Name>`, or a file path). Each place can have an `alerts` true/false flag (missing means on), its own `threshold_c` (missing means the current location limit), `low_enabled` (missing means on), `threshold_high_c` (missing means no high limit), and `high_enabled` (missing means on when a high limit is set). The alert program reads this file on every check, so changes apply without a restart. Your current Mac location is always checked and cannot be removed from the list.
 
 Press the refresh button in the toolbar to load the weather again. The window also refreshes by itself every 10 minutes. The footer shows the last update time.
 
