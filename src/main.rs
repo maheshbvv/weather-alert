@@ -20,6 +20,9 @@ use std::thread;
 use std::time::Duration;
 use telegram::TelegramClient;
 
+const KEYCHAIN_SERVICE: &str = "local.climate-alert.telegram";
+const KEYCHAIN_ACCOUNT: &str = "bot-token";
+
 const USAGE: &str = "\
 Climate Alert: tell me when the temperature goes below or above a limit where I am,
 and when the 7-day forecast crosses it.
@@ -39,7 +42,8 @@ Settings in .env:
   POLL_SECONDS         Seconds between checks (default: 600)
 
 You can also set the Telegram bot token and chat ID in Settings in the
-Climate Alert window. Values set there are used before .env.
+Climate Alert window. The token is kept in the macOS Keychain. Values set
+there are used before .env.
 ";
 
 enum CliAction {
@@ -129,9 +133,31 @@ impl Config {
     }
 }
 
+/// Reads the bot token from the macOS Keychain.
+fn keychain_token() -> Option<String> {
+    let output = std::process::Command::new("/usr/bin/security")
+        .args([
+            "find-generic-password",
+            "-s",
+            KEYCHAIN_SERVICE,
+            "-a",
+            KEYCHAIN_ACCOUNT,
+            "-w",
+        ])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    (!text.is_empty()).then_some(text)
+}
+
 fn load_telegram_settings() -> Result<Option<TelegramSettings>> {
     let store = locations::load().unwrap_or_default();
-    let token = stored_value(store.telegram_bot_token).or_else(|| optional_env("TELEGRAM_BOT_TOKEN"));
+    let token = keychain_token()
+        .or_else(|| stored_value(store.telegram_bot_token))
+        .or_else(|| optional_env("TELEGRAM_BOT_TOKEN"));
     let chat_id = stored_value(store.telegram_chat_id).or_else(|| optional_env("TELEGRAM_CHAT_ID"));
 
     match (token, chat_id) {
@@ -592,7 +618,8 @@ fn run_test_notify() -> Result<()> {
 
 fn run_telegram_chat_id() -> Result<()> {
     let store = locations::load().unwrap_or_default();
-    let token = stored_value(store.telegram_bot_token)
+    let token = keychain_token()
+        .or_else(|| stored_value(store.telegram_bot_token))
         .or_else(|| optional_env("TELEGRAM_BOT_TOKEN"))
         .context(
             "Telegram bot token is not set. Add it in Settings in the Climate Alert window \

@@ -98,7 +98,8 @@ pub struct StoreFile {
     /// Alert sound: "default", "none", "system:<Name>", or a file path.
     #[serde(default)]
     pub alert_sound: Option<String>,
-    /// Telegram bot token set in the window Settings. Missing means use .env.
+    /// Old plaintext Telegram bot token. New tokens are stored in the macOS
+    /// Keychain, not in this file. Missing means use the Keychain or .env.
     #[serde(default)]
     pub telegram_bot_token: Option<String>,
     /// Telegram chat ID set in the window Settings. Missing means use .env.

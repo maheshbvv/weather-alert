@@ -336,7 +336,7 @@ final class LocationStore: ObservableObject {
     @Published var defaultHighEnabled: Bool = false
     /// Alert sound: "default", "none", "system:<Name>", or an audio file path.
     @Published var alertSound: String = "default"
-    /// Telegram bot token set in Settings. Empty means not set here.
+    /// Telegram bot token kept in the macOS Keychain. Never written to the JSON file.
     @Published var telegramBotToken: String = ""
     /// Telegram chat ID set in Settings. Empty means not set here.
     @Published var telegramChatID: String = ""
@@ -380,9 +380,32 @@ final class LocationStore: ObservableObject {
             defaultHighThreshold = file.threshold_high_c.map { min(max($0, -30), 50) }
             defaultHighEnabled = file.high_enabled ?? (file.threshold_high_c != nil)
             alertSound = file.alert_sound.flatMap { $0.isEmpty ? nil : $0 } ?? "default"
-            telegramBotToken = file.telegram_bot_token ?? ""
             telegramChatID = file.telegram_chat_id ?? ""
+            let keychainToken = Self.loadKeychainToken()
+            if let old = file.telegram_bot_token, !old.isEmpty {
+                // Move an old plaintext token from the JSON file into the Keychain.
+                if Self.saveKeychainToken(old) {
+                    telegramBotToken = old
+                    try? JSONEncoder().encode(
+                        StoreFile(
+                            threshold_c: defaultThreshold,
+                            low_enabled: defaultLowEnabled,
+                            threshold_high_c: defaultHighThreshold,
+                            high_enabled: defaultHighEnabled,
+                            alert_sound: alertSound,
+                            telegram_bot_token: nil,
+                            telegram_chat_id: telegramChatID.isEmpty ? nil : telegramChatID,
+                            locations: locations
+                        )
+                    ).write(to: Self.storeURL, options: .atomic)
+                } else {
+                    telegramBotToken = old
+                }
+            } else {
+                telegramBotToken = keychainToken
+            }
         } catch {
+            telegramBotToken = Self.loadKeychainToken()
             locations = []
         }
         refreshTemperatures()
@@ -399,7 +422,7 @@ final class LocationStore: ObservableObject {
                     threshold_high_c: defaultHighThreshold,
                     high_enabled: defaultHighEnabled,
                     alert_sound: alertSound,
-                    telegram_bot_token: telegramBotToken.isEmpty ? nil : telegramBotToken,
+                    telegram_bot_token: nil,
                     telegram_chat_id: telegramChatID.isEmpty ? nil : telegramChatID,
                     locations: locations
                 )
@@ -591,9 +614,69 @@ final class LocationStore: ObservableObject {
         }
     }
 
+    nonisolated static let keychainService = "local.climate-alert.telegram"
+    nonisolated static let keychainAccount = "bot-token"
+
+    nonisolated static func runSecurity(_ arguments: [String]) -> (status: Int32, output: String) {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/security")
+        process.arguments = arguments
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = FileHandle.nullDevice
+        do {
+            try process.run()
+        } catch {
+            return (-1, "")
+        }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        let text = String(data: data, encoding: .utf8) ?? ""
+        return (process.terminationStatus, text)
+    }
+
+    nonisolated static func loadKeychainToken() -> String {
+        let result = runSecurity([
+            "find-generic-password",
+            "-s", keychainService,
+            "-a", keychainAccount,
+            "-w",
+        ])
+        guard result.status == 0 else { return "" }
+        return result.output.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Saves the token in the macOS Keychain. An empty token removes the item.
+    @discardableResult
+    nonisolated static func saveKeychainToken(_ token: String) -> Bool {
+        if token.isEmpty {
+            _ = runSecurity([
+                "delete-generic-password",
+                "-s", keychainService,
+                "-a", keychainAccount,
+            ])
+            return true
+        }
+        let result = runSecurity([
+            "add-generic-password",
+            "-A",
+            "-U",
+            "-s", keychainService,
+            "-a", keychainAccount,
+            "-w", token,
+        ])
+        return result.status == 0
+    }
+
     func setTelegram(token: String, chatID: String) {
-        telegramBotToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
-        telegramChatID = chatID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let newToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        let newChatID = chatID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard Self.saveKeychainToken(newToken) else {
+            message = "Could not save the bot token in the macOS Keychain."
+            return
+        }
+        telegramBotToken = newToken
+        telegramChatID = newChatID
         save()
         message = telegramBotToken.isEmpty && telegramChatID.isEmpty
             ? "Telegram alerts are off."
